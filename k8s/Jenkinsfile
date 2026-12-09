@@ -26,7 +26,12 @@ pipeline {
         stage('Docker Build') {
             steps {
                 sh """
-                    docker build -t ${IMAGE_NAME}:${IMAGE_TAG} .
+                    if [ -x boardgame-app/mvnw ]; then
+                        (cd boardgame-app && ./mvnw clean package -DskipTests)
+                    else
+                        mvn -f boardgame-app/pom.xml clean package -DskipTests
+                    fi
+                    docker build -f boardgame-app/Dockerfile -t ${IMAGE_NAME}:${IMAGE_TAG} boardgame-app
                     docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}
                     docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${NEXUS_REGISTRY}/${IMAGE_NAME}:latest
                 """
@@ -66,7 +71,7 @@ pipeline {
 
     post {
         always {
-            sh 'docker logout http://' + env.NEXUS_REGISTRY + ' || true'
+            sh "docker logout http://${NEXUS_REGISTRY} || true"
         }
     }
 }
