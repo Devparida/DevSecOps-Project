@@ -1,0 +1,115 @@
+pipeline {
+    agent any
+    tools {
+        jdk 'jdk17'
+        maven 'maven3'
+    }
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        timeout(time: 40, unit: 'MINUTES')
+    }
+    triggers {
+        pollSCM('H/2 * * * *')
+    }
+    environment {
+        SCANNER_HOME = tool 'sonar-scanner'
+        DOCKER_USER  = '<DOCKERHUB_USERNAME>'
+        IMAGE        = "${DOCKER_USER}/boardshack"
+        TAG          = "${env.BUILD_NUMBER}"
+        K8S_SERVER   = 'https://<K8S_HOST_PRIVATE_IP>:6443'
+        NOTIFY_TO    = '<YOUR_EMAIL>'
+    }
+    stages {
+        stage('Git Checkout') {
+            steps { checkout scm }
+        }
+        stage('Compile') {
+            steps { sh 'mvn -B compile' }
+        }
+        stage('Test') {
+            steps { sh 'mvn -B test' }
+        }
+        stage('File System Scan') {
+            steps {
+                sh 'trivy fs --scanners vuln,secret --severity HIGH,CRITICAL --format table -o trivy-fs-report.txt .'
+            }
+        }
+        stage('SonarQube Analysis') {
+            steps {
+                withSonarQubeEnv('sonar') {
+                    sh '''$SCANNER_HOME/bin/sonar-scanner -Dsonar.projectName=BoardGame                         -Dsonar.projectKey=BoardGame -Dsonar.java.binaries=target/classes'''
+                }
+            }
+        }
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+        stage('Build') {
+            steps { sh 'mvn -B package -DskipTests' }
+        }
+        stage('Publish To Nexus') {
+            steps {
+                withMaven(globalMavenSettingsConfig: 'global-settings', jdk: 'jdk17', maven: 'maven3', traceability: true) {
+                    sh 'mvn -B deploy -DskipTests'
+                }
+            }
+        }
+        stage('Build & Tag Docker Image') {
+            steps {
+                sh 'docker build -t $IMAGE:$TAG -t $IMAGE:latest .'
+            }
+        }
+        stage('Docker Image Scan') {
+            steps {
+                sh 'trivy image --severity HIGH,CRITICAL --format table -o trivy-image-report.txt $IMAGE:$TAG'
+            }
+        }
+        stage('Push Docker Image') {
+            steps {
+                withDockerRegistry(credentialsId: 'docker-cred') {
+                    sh 'docker push $IMAGE:$TAG && docker push $IMAGE:latest'
+                }
+            }
+        }
+        stage('Deploy To Kubernetes') {
+            steps {
+                withKubeConfig(credentialsId: 'k8-cred', serverUrl: env.K8S_SERVER, namespace: 'webapps',
+                               clusterName: 'kind-devsecops-cluster', caCertificate: '', contextName: '',
+                               restrictKubeConfigAccess: false) {
+                    sh 'sed "s|IMAGE_PLACEHOLDER|$IMAGE:$TAG|" deployment-service.yaml | kubectl apply -f -'
+                }
+            }
+        }
+        stage('Verify the Deployment') {
+            steps {
+                withKubeConfig(credentialsId: 'k8-cred', serverUrl: env.K8S_SERVER, namespace: 'webapps',
+                               clusterName: 'kind-devsecops-cluster', caCertificate: '', contextName: '',
+                               restrictKubeConfigAccess: false) {
+                    sh 'kubectl rollout status deployment/boardgame-deployment -n webapps --timeout=180s'
+                    sh 'kubectl get pods,svc -n webapps'
+                }
+            }
+        }
+    }
+    post {
+        always {
+            script {
+                def status = currentBuild.currentResult
+                def color  = (status == 'SUCCESS') ? 'green' : 'red'
+                def body   = "<html><body><div style='border: 4px solid ${color}; padding: 10px;'>" +
+                             "<h2>${env.JOB_NAME} Build ${env.BUILD_NUMBER}</h2>" +
+                             "<div style='background: ${color}; padding: 8px;'><h3 style='color:white;'>" +
+                             "Pipeline Status: ${status}</h3></div>" +
+                             "<p>Check the <a href='${env.BUILD_URL}'>console output</a>.</p></div></body></html>"
+                emailext(subject: "${env.JOB_NAME} Build ${env.BUILD_NUMBER} ${status}",
+                         body: body, to: env.NOTIFY_TO, mimeType: 'text/html',
+                         attachmentsPattern: 'trivy-image-report.txt')
+            }
+        }
+    }
+}

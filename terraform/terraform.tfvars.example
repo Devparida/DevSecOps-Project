@@ -1,0 +1,3 @@
+aws_region = "us-east-1"
+my_ip_cidr = "<YOUR_PUBLIC_IP>/32"
+key_name   = "devops-key"

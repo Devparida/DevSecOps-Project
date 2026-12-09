@@ -1,0 +1,5 @@
+devops-key.pem
+*.pem
+.terraform/
+*.tfstate
+*.tfstate.*
