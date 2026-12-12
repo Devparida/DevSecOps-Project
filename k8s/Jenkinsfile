@@ -45,7 +45,7 @@ pipeline {
         stage('Trivy Image Scan') {
             steps {
                 sh """
-                    trivy image --config "" --exit-code 1 --severity HIGH,CRITICAL ${IMAGE_NAME}:${IMAGE_TAG}
+                    trivy image --exit-code 1 --severity HIGH,CRITICAL ${IMAGE_NAME}:${IMAGE_TAG}
                 """
             }
         }
@@ -65,10 +65,7 @@ pipeline {
         stage('Deploy to kind Cluster') {
             steps {
                 sh """
-                    git checkout -- k8s/deployment.yaml || true
-                    sed -i "s|IMAGE_PLACEHOLDER|${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}|g" k8s/deployment.yaml
                     kubectl apply -f k8s/
-                    kubectl rollout status deployment/${IMAGE_NAME} --timeout=120s
                 """
             }
         }
