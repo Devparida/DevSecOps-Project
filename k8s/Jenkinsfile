@@ -6,6 +6,8 @@ pipeline {
         IMAGE_NAME     = 'devsecops-app'
         IMAGE_TAG      = "${env.BUILD_NUMBER}"
         KUBECONFIG     = '/var/lib/jenkins/.kube/config'
+        JAVA_HOME      = '/usr/lib/jvm/java-17-openjdk-amd64'
+        PATH           = "/usr/lib/jvm/java-17-openjdk-amd64/bin:${env.PATH}"
     }
 
     stages {
@@ -26,6 +28,8 @@ pipeline {
         stage('Docker Build') {
             steps {
                 sh """
+                    java -version
+                    javac -version
                     if [ -x boardgame-app/mvnw ]; then
                         (cd boardgame-app && ./mvnw clean package -DskipTests)
                     else
@@ -61,6 +65,7 @@ pipeline {
         stage('Deploy to kind Cluster') {
             steps {
                 sh """
+                    git checkout -- k8s/deployment.yaml || true
                     sed -i "s|IMAGE_PLACEHOLDER|${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}|g" k8s/deployment.yaml
                     kubectl apply -f k8s/
                     kubectl rollout status deployment/${IMAGE_NAME} --timeout=120s
