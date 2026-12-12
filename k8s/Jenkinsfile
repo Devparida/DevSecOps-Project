@@ -65,7 +65,10 @@ pipeline {
         stage('Deploy to kind Cluster') {
             steps {
                 sh """
-                    kubectl apply -f k8s/
+                    sed "s|IMAGE_PLACEHOLDER|${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}|g" k8s/deployment.yaml > /tmp/deployment-rendered.yaml
+                    kubectl apply -f /tmp/deployment-rendered.yaml
+                    kubectl apply -f k8s/service.yaml
+                    kubectl rollout status deployment/devsecops-app --timeout=120s
                 """
             }
         }
@@ -73,7 +76,10 @@ pipeline {
 
     post {
         always {
-            sh "docker logout http://${NEXUS_REGISTRY} || true"
+            sh """
+                rm -f /tmp/deployment-rendered.yaml
+                docker logout http://${NEXUS_REGISTRY} || true
+            """
         }
     }
 }
