@@ -27,7 +27,8 @@ pipeline {
 
         stage('Docker Build') {
             steps {
-                sh """
+                sh '''
+                    set -euo pipefail
                     java -version
                     javac -version
                     if [ -x boardgame-app/mvnw ]; then
@@ -35,51 +36,57 @@ pipeline {
                     else
                         mvn -f boardgame-app/pom.xml clean package -DskipTests
                     fi
-                    docker build -f boardgame-app/Dockerfile -t ${IMAGE_NAME}:${IMAGE_TAG} boardgame-app
-                    docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}
-                    docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${NEXUS_REGISTRY}/${IMAGE_NAME}:latest
-                """
+                    docker build -f boardgame-app/Dockerfile -t "${IMAGE_NAME}:${IMAGE_TAG}" boardgame-app
+                    docker tag "${IMAGE_NAME}:${IMAGE_TAG}" "${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}"
+                    docker tag "${IMAGE_NAME}:${IMAGE_TAG}" "${NEXUS_REGISTRY}/${IMAGE_NAME}:latest"
+                '''
             }
         }
 
         stage('Trivy Image Scan') {
             steps {
-                sh """
-                    trivy image --exit-code 1 --severity HIGH,CRITICAL ${IMAGE_NAME}:${IMAGE_TAG}
-                """
+                sh '''
+                    set -euo pipefail
+                    trivy image --exit-code 1 --severity HIGH,CRITICAL "${IMAGE_NAME}:${IMAGE_TAG}"
+                '''
             }
         }
 
         stage('Nexus Push') {
             steps {
                 withCredentials([usernamePassword(credentialsId: 'nexus-creds', usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASS')]) {
-                    sh """
-                        echo "\$NEXUS_PASS" | docker login -u "\$NEXUS_USER" --password-stdin http://${NEXUS_REGISTRY}
-                        docker push ${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}
-                        docker push ${NEXUS_REGISTRY}/${IMAGE_NAME}:latest
-                    """
+                    sh '''
+                        set -euo pipefail
+                        echo "$NEXUS_PASS" | docker login -u "$NEXUS_USER" --password-stdin "http://${NEXUS_REGISTRY}"
+                        docker push "${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}"
+                        docker push "${NEXUS_REGISTRY}/${IMAGE_NAME}:latest"
+                    '''
                 }
             }
         }
 
         stage('Deploy to kind Cluster') {
             steps {
-                sh """
-                    sed "s|IMAGE_PLACEHOLDER|${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}|g" k8s/deployment.yaml > /tmp/deployment-rendered.yaml
-                    kubectl apply -f /tmp/deployment-rendered.yaml
+                sh '''
+                    set -euo pipefail
+                    RENDERED_FILE="k8s/deployment-${BUILD_NUMBER}.yaml"
+                    sed "s|IMAGE_PLACEHOLDER|${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}|g" k8s/deployment.yaml > "${RENDERED_FILE}"
+                    kubectl apply -f "${RENDERED_FILE}"
                     kubectl apply -f k8s/service.yaml
                     kubectl rollout status deployment/devsecops-app --timeout=120s
-                """
+                    kubectl get pods -l app=devsecops-app -o wide
+                    kubectl get svc devsecops-app
+                '''
             }
         }
     }
 
     post {
         always {
-            sh """
-                rm -f /tmp/deployment-rendered.yaml
-                docker logout http://${NEXUS_REGISTRY} || true
-            """
+            sh '''
+                rm -f k8s/deployment-*.yaml
+                docker logout "http://${NEXUS_REGISTRY}" || true
+            '''
         }
     }
 }

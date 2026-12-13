@@ -119,7 +119,7 @@ locals {
       volume_size   = 30
     }
     k8s-host = {
-      instance_type = "t3.micro"
+      instance_type = "c7i-flex.large"
       volume_size   = 25
     }
     monitoring = {

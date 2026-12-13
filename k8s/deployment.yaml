@@ -19,4 +19,4 @@ spec:
           image: IMAGE_PLACEHOLDER
           imagePullPolicy: Always
           ports:
-            - containerPort: 5000
+            - containerPort: 8080
