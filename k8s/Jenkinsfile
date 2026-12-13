@@ -20,7 +20,10 @@ pipeline {
         stage('SonarQube Analysis') {
             steps {
                 withSonarQubeEnv('SonarQube') {
-                    sh 'sonar-scanner'
+                    sh '''
+                        set -eu
+                        sonar-scanner
+                    '''
                 }
             }
         }
@@ -28,7 +31,7 @@ pipeline {
         stage('Docker Build') {
             steps {
                 sh '''
-                    set -euo pipefail
+                    set -eu
                     java -version
                     javac -version
                     if [ -x boardgame-app/mvnw ]; then
@@ -46,7 +49,7 @@ pipeline {
         stage('Trivy Image Scan') {
             steps {
                 sh '''
-                    set -euo pipefail
+                    set -eu
                     trivy image --exit-code 1 --severity HIGH,CRITICAL "${IMAGE_NAME}:${IMAGE_TAG}"
                 '''
             }
@@ -56,7 +59,7 @@ pipeline {
             steps {
                 withCredentials([usernamePassword(credentialsId: 'nexus-creds', usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASS')]) {
                     sh '''
-                        set -euo pipefail
+                        set -eu
                         echo "$NEXUS_PASS" | docker login -u "$NEXUS_USER" --password-stdin "http://${NEXUS_REGISTRY}"
                         docker push "${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}"
                         docker push "${NEXUS_REGISTRY}/${IMAGE_NAME}:latest"
@@ -68,7 +71,7 @@ pipeline {
         stage('Deploy to kind Cluster') {
             steps {
                 sh '''
-                    set -euo pipefail
+                    set -eu
                     RENDERED_FILE="k8s/deployment-${BUILD_NUMBER}.yaml"
                     sed "s|IMAGE_PLACEHOLDER|${NEXUS_REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}|g" k8s/deployment.yaml > "${RENDERED_FILE}"
                     kubectl apply -f "${RENDERED_FILE}"
